@@ -90,6 +90,27 @@ TEST_CASE("dataset: parser rejects a truncated final row", "[dataset][error]") {
   }
 }
 
+TEST_CASE("dataset: header-only input has no instances", "[dataset]") {
+  // The constructor documents "a header followed by zero or more binary
+  // rows"; zero rows used to be rejected as an invalid character.
+  std::istringstream in{"a\tb\n"};
+  popc::dataset ds{in};
+  CHECK(ds.num_instances() == 0);
+  CHECK(ds.num_attributes() == 2);
+}
+
+TEST_CASE("dataset: a final row missing its newline reports end of input", "[dataset][error]") {
+  std::istringstream in{"a\tb\n1\t0\n0\t1"};
+  try {
+    popc::dataset ds{in};
+    FAIL("expected parser to throw on a final row without a newline");
+  } catch (std::runtime_error const &e) {
+    std::string const msg{e.what()};
+    CHECK(msg.find("unexpected end of input at line 3") != std::string::npos);
+    CHECK(msg.find('\xff') == std::string::npos);
+  }
+}
+
 TEST_CASE("dataset: data-vector constructor", "[dataset]") {
   // 2 instances x 3 attributes, row-major
   std::vector<bool> data{true, false, true, false, true, false};

@@ -49,7 +49,8 @@ public:
    * separated by `delimiter` and terminated by `'\n'`. The parser throws
    * `std::runtime_error` on any malformed line — invalid characters,
    * unexpected delimiters, inconsistent column counts, or a final row
-   * truncated by end of input.
+   * that is truncated or missing its newline. A header with zero rows is
+   * an empty dataset.
    *
    * @param is        Input stream positioned at the start of the header.
    * @param delimiter Column separator. Defaults to TAB (`'\t'`).
@@ -161,6 +162,9 @@ inline dataset::dataset(std::istream &is, char delimiter) {
     }
     is.peek();
   }
+  // Set eofbit now if nothing follows the header, so that a header with
+  // zero data rows is accepted as an empty dataset.
+  is.peek();
 
   // Body: one binary value per column, delimiter-separated, newline-terminated.
   data_.reserve(256 * num_attributes());
@@ -187,7 +191,13 @@ inline dataset::dataset(std::istream &is, char delimiter) {
                                std::to_string(instance_num + 2) + " column " +
                                std::to_string(attribute_num + 1) + " (must be 0 or 1)"};
     }
-    c = static_cast<char>(is.get());
+    int const next = is.get();
+    if (next == std::char_traits<char>::eof()) {
+      throw std::runtime_error{"unexpected end of input at line " +
+                               std::to_string(instance_num + 2) +
+                               " (rows must end with a newline)"};
+    }
+    c = static_cast<char>(next);
     if (c == delimiter) {
       ++attribute_num;
     } else if (c == '\n') {

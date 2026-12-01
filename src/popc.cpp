@@ -10,13 +10,13 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
-#include <limits>
 #include <list>
 #include <optional>
 #include <stack>
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <unordered_map>
 #include <vector>
 
 #include <getopt.h>
@@ -80,8 +80,7 @@ void usage(char const *program) {
       << "\n"
       << "  -t, --delimiter=CHAR      use CHAR for field separator (default: TAB)\n"
       << "  -c, --clusters=CFILE      read pre-computed cluster assignments from CFILE\n"
-      << "                            (one cluster identifier per line, ordered by instance;\n"
-      << "                            each an integer from 0 to the instance count - 1)\n"
+      << "                            (one cluster identifier per line, ordered by instance)\n"
       << "  -m, --multiplier=MULT     multiplying constant C_m (default: 1000.0)\n"
       << "  -p, --power=POW           power constant P (default: 10.0)\n"
       << "  -v, --verbosity=VALUE     one of {0,1,2,3,quiet,warning,info,debug} (default: 1)\n"
@@ -184,23 +183,21 @@ bool parse_verbosity(char const *arg, verbosity_level &out) {
 /**
  * @brief Parse one cluster-file label.
  *
- * A label is a non-negative decimal integer smaller than the number of
- * instances: no clustering of n instances needs more than n distinct
- * labels, and the bound keeps the label-compaction table in run() no
- * larger than the input.
+ * A label is any non-negative decimal integer that fits in `std::size_t`.
+ * Labels need not be dense or start at 0: run() compacts them. Signs are
+ * rejected, so "-1" cannot wrap to `SIZE_MAX` the way
+ * `operator>>(std::size_t&)` makes it.
  *
- * @param token         Whitespace-delimited token from the clusters file.
- * @param num_instances Number of instances in the dataset (exclusive bound).
+ * @param token Whitespace-delimited token from the clusters file.
  * @return The label, or `std::nullopt` if the token is not a whole
- *         non-negative integer below `num_instances`.
+ *         unsigned decimal integer or overflows `std::size_t`.
  */
-std::optional<std::size_t> parse_cluster_label(std::string const &token,
-                                               std::size_t num_instances) {
+std::optional<std::size_t> parse_cluster_label(std::string const &token) {
   std::size_t value = 0;
   char const *const first = token.data();
   char const *const last = first + token.size();
   auto const [ptr, ec] = std::from_chars(first, last, value);
-  if (ec != std::errc{} || ptr != last || value >= num_instances) {
+  if (ec != std::errc{} || ptr != last) {
     return std::nullopt;
   }
   return value;
@@ -351,11 +348,10 @@ int run(int argc, char *argv[]) {
                      "of instances\n";
         return 2;
       }
-      auto const cluster_num = parse_cluster_label(token, data.num_instances());
+      auto const cluster_num = parse_cluster_label(token);
       if (!cluster_num) {
         std::cerr << argv[0] << ": invalid cluster label '" << token << "' for instance "
-                  << instance_num + 1 << " in " << cfile << " (must be an integer in [0, "
-                  << data.num_instances() << "))\n";
+                  << instance_num + 1 << " in " << cfile << " (must be a non-negative integer)\n";
         return 2;
       }
       assignments[instance_num++] = *cluster_num;
@@ -384,15 +380,17 @@ int run(int argc, char *argv[]) {
   }
   std::size_t actual_num_clusters = 0;
   {
-    std::size_t const max_label = *std::ranges::max_element(assignments);
-    std::vector<std::size_t> remap(max_label + 1, std::numeric_limits<std::size_t>::max());
-    for (auto const a : assignments) {
-      if (remap[a] == std::numeric_limits<std::size_t>::max()) {
-        remap[a] = actual_num_clusters++;
-      }
-    }
+    // Dense ids are handed out in order of first appearance. A map keeps
+    // this O(n log n) in the instance count whatever the label values are;
+    // a table indexed by label would be sized by the largest label.
+    std::unordered_map<std::size_t, std::size_t> remap;
+    remap.reserve(assignments.size());
     for (auto &a : assignments) {
-      a = remap[a];
+      auto const [it, inserted] = remap.try_emplace(a, actual_num_clusters);
+      if (inserted) {
+        ++actual_num_clusters;
+      }
+      a = it->second;
     }
   }
 

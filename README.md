@@ -101,10 +101,6 @@ cluster assignment per line.
   -V, --version             output version information and exit
 ```
 
-A clusters file holds one label per data row, in row order. Each label is an
-integer from 0 to the number of rows minus 1; any other value is rejected with
-exit status 2.
-
 Example:
 
 ```bash

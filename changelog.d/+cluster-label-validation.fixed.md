@@ -1,1 +1,1 @@
-Reject cluster-file labels that are negative, non-numeric or not below the instance count instead of crashing
+Reject cluster-file labels that are signed, non-numeric or overflow instead of crashing; sparse labels still work

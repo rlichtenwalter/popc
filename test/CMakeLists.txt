@@ -134,25 +134,56 @@ add_test(NAME cli_truncated_final_row
     COMMAND sh -c "printf 'a\\tb\\n1\\t0\\n1\\t' | ${POPC_CLI} -v quiet")
 set_tests_properties(cli_truncated_final_row PROPERTIES WILL_FAIL true)
 
-# Cluster labels must be non-negative integers below the instance count.
-# Each case runs against the two-instance input below and must exit with a
-# diagnostic naming the bad label and exit 2, rather than crash or wrap -1
-# to SIZE_MAX.
+# Cluster labels must be non-negative decimal integers that fit in size_t.
+# Each case runs against the two-instance input below and must exit 2 with a
+# diagnostic naming the bad label, rather than crash (operator>> used to wrap
+# -1 to SIZE_MAX and size the compaction table at 0).
 set(POPC_TWO_ROWS "printf 'a\\tb\\n1\\t0\\n0\\t1\\n'")
-foreach(case IN ITEMS negative:-1 too_large:2 huge:18446744073709551616 not_a_number:x)
+foreach(case IN ITEMS negative:-1 plus_signed:+1 huge:18446744073709551616 not_a_number:x)
     string(REPLACE ":" ";" parts "${case}")
     list(GET parts 0 name)
     list(GET parts 1 label)
     set(cfile "${CMAKE_CURRENT_BINARY_DIR}/clusters_${name}.list")
+    string(REPLACE "+" "[+]" label_regex "${label}")
     add_test(NAME cli_clusters_label_${name}
         COMMAND sh -c "printf '0\\n%s\\n' '${label}' > '${cfile}' && ${POPC_TWO_ROWS} | ${POPC_CLI} -c '${cfile}' 2>&1; echo \"exit=$?\"")
     set_tests_properties(cli_clusters_label_${name} PROPERTIES
-        PASS_REGULAR_EXPRESSION "invalid cluster label '${label}'.*exit=2")
+        PASS_REGULAR_EXPRESSION "invalid cluster label '${label_regex}'.*exit=2")
 endforeach()
 
-# The largest valid label (instance count - 1) is accepted.
-add_test(NAME cli_clusters_label_max_valid
-    COMMAND sh -c "printf '1\\n1\\n' > '${CMAKE_CURRENT_BINARY_DIR}/clusters_max_valid.list' && out=$(${POPC_TWO_ROWS} | ${POPC_CLI} -v quiet -c '${CMAKE_CURRENT_BINARY_DIR}/clusters_max_valid.list') && test \"$out\" = \"$(printf '0\\n0')\"")
+# Sparse labels are supported: any non-negative labels are compacted in
+# order of first appearance, so each sparse file below must produce exactly
+# the output of its dense equivalent. Labels at or above the instance count
+# (including 1-based numbering) and very large labels are part of that.
+foreach(case IN ITEMS sparse:5,7:0,1 one_based:1,2:0,1 large_same:1000000,1000000:0,0
+                      max_size_t:18446744073709551615,0:0,1)
+    string(REPLACE ":" ";" parts "${case}")
+    list(GET parts 0 name)
+    list(GET parts 1 sparse)
+    list(GET parts 2 dense)
+    string(REPLACE "," "\\n" sparse_lines "${sparse}")
+    string(REPLACE "," "\\n" dense_lines "${dense}")
+    set(sfile "${CMAKE_CURRENT_BINARY_DIR}/clusters_${name}_sparse.list")
+    set(dfile "${CMAKE_CURRENT_BINARY_DIR}/clusters_${name}_dense.list")
+    add_test(NAME cli_clusters_label_${name}
+        COMMAND sh -c "printf '${sparse_lines}\\n' > '${sfile}' && printf '${dense_lines}\\n' > '${dfile}' && s=$(${POPC_TWO_ROWS} | ${POPC_CLI} -v quiet -c '${sfile}') && d=$(${POPC_TWO_ROWS} | ${POPC_CLI} -v quiet -c '${dfile}') && test -n \"$s\" && test \"$s\" = \"$d\"")
+endforeach()
+
+# Sparse labels on the 14-row regression input: shifting every label of
+# clusters.list by 1000 must not change the output.
+add_test(NAME regression_data_tsv_shifted_labels
+    COMMAND sh -c "awk '{ print $1 + 1000 }' '${TEST_DATA_DIR}/clusters.list' > '${CMAKE_CURRENT_BINARY_DIR}/clusters_shifted.list' && ${POPC_CLI} -v quiet -c '${CMAKE_CURRENT_BINARY_DIR}/clusters_shifted.list' '${TEST_DATA_DIR}/data.tsv' | diff - '${TEST_DATA_DIR}/expected_output.list'")
+
+# A header with zero data rows is a valid, empty dataset: exit 0, no output.
+add_test(NAME cli_header_only
+    COMMAND sh -c "out=$(printf 'a\\tb\\n' | ${POPC_CLI} -v quiet) && test -z \"$out\"")
+
+# A final row without its newline is reported as end of input, not as an
+# invalid 0xFF character.
+add_test(NAME cli_missing_final_newline
+    COMMAND sh -c "printf 'a\\tb\\n1\\t0' | ${POPC_CLI} -v quiet 2>&1; echo \"exit=$?\"")
+set_tests_properties(cli_missing_final_newline PROPERTIES
+    PASS_REGULAR_EXPRESSION "unexpected end of input at line 2.*exit=2")
 
 # Empty input (no header, no rows) must not crash; exit cleanly with no output.
 add_test(NAME cli_empty_input
