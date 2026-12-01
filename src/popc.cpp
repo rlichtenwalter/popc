@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -9,11 +10,13 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
-#include <limits>
 #include <list>
+#include <optional>
 #include <stack>
 #include <stdexcept>
 #include <string>
+#include <system_error>
+#include <unordered_map>
 #include <vector>
 
 #include <getopt.h>
@@ -77,7 +80,8 @@ void usage(char const *program) {
       << "\n"
       << "  -t, --delimiter=CHAR      use CHAR for field separator (default: TAB)\n"
       << "  -c, --clusters=CFILE      read pre-computed cluster assignments from CFILE\n"
-      << "                            (one cluster identifier per line, ordered by instance)\n"
+      << "                            (one non-negative integer per instance, one per line,\n"
+      << "                            ordered by instance; labels need not be dense)\n"
       << "  -m, --multiplier=MULT     multiplying constant C_m (default: 1000.0)\n"
       << "  -p, --power=POW           power constant P (default: 10.0)\n"
       << "  -v, --verbosity=VALUE     one of {0,1,2,3,quiet,warning,info,debug} (default: 1)\n"
@@ -175,6 +179,29 @@ bool parse_verbosity(char const *arg, verbosity_level &out) {
     return false;
   }
   return true;
+}
+
+/**
+ * @brief Parse one cluster-file label.
+ *
+ * A label is any non-negative decimal integer that fits in `std::size_t`.
+ * Labels need not be dense or start at 0: run() compacts them. Signs are
+ * rejected, so "-1" cannot wrap to `SIZE_MAX` the way
+ * `operator>>(std::size_t&)` makes it.
+ *
+ * @param token Whitespace-delimited token from the clusters file.
+ * @return The label, or `std::nullopt` if the token is not a whole
+ *         unsigned decimal integer or overflows `std::size_t`.
+ */
+std::optional<std::size_t> parse_cluster_label(std::string const &token) {
+  std::size_t value = 0;
+  char const *const first = token.data();
+  char const *const last = first + token.size();
+  auto const [ptr, ec] = std::from_chars(first, last, value);
+  if (ec != std::errc{} || ptr != last) {
+    return std::nullopt;
+  }
+  return value;
 }
 
 } // namespace
@@ -297,7 +324,10 @@ int run(int argc, char *argv[]) {
   }
   log_message("DONE", INFO, FINISH);
 
-  std::size_t const initial_num_clusters = data.num_instances() / 2;
+  // POPC seeds with half as many clusters as instances, but never fewer than
+  // one: a single instance would otherwise ask the seeder for zero clusters
+  // and silently produce no output.
+  std::size_t const initial_num_clusters = std::max<std::size_t>(1, data.num_instances() / 2);
   std::vector<std::size_t> assignments(data.num_instances());
 
   if (cfile != nullptr) {
@@ -308,18 +338,28 @@ int run(int argc, char *argv[]) {
       return 2;
     }
     std::size_t instance_num = 0;
-    std::size_t cluster_num = 0;
-    while (cluster_ifs >> cluster_num) {
+    std::string token;
+    // Whitespace-separated tokens tolerate either Unix or Windows line
+    // endings. Each token is parsed with from_chars rather than
+    // operator>>(size_t&), which wraps "-1" to SIZE_MAX instead of failing.
+    while (cluster_ifs >> token) {
       if (instance_num >= data.num_instances()) {
         std::cerr << argv[0]
                   << ": too many lines in cluster file for the number "
                      "of instances\n";
         return 2;
       }
-      assignments[instance_num++] = cluster_num;
-      // Consume optional trailing whitespace; tolerate either Unix or
-      // Windows line endings without breaking the read.
-      cluster_ifs >> std::ws;
+      auto const cluster_num = parse_cluster_label(token);
+      if (!cluster_num) {
+        std::cerr << argv[0] << ": invalid cluster label '" << token << "' for instance "
+                  << instance_num + 1 << " in " << cfile << " (must be a non-negative integer)\n";
+        return 2;
+      }
+      assignments[instance_num++] = *cluster_num;
+    }
+    if (cluster_ifs.bad()) {
+      std::cerr << argv[0] << ": error reading clusters file: " << cfile << "\n";
+      return 2;
     }
     if (instance_num != data.num_instances()) {
       std::cerr << argv[0] << ": cluster file has fewer lines than instances\n";
@@ -341,15 +381,17 @@ int run(int argc, char *argv[]) {
   }
   std::size_t actual_num_clusters = 0;
   {
-    std::size_t const max_label = *std::ranges::max_element(assignments);
-    std::vector<std::size_t> remap(max_label + 1, std::numeric_limits<std::size_t>::max());
-    for (auto const a : assignments) {
-      if (remap[a] == std::numeric_limits<std::size_t>::max()) {
-        remap[a] = actual_num_clusters++;
-      }
-    }
+    // Dense ids are handed out in order of first appearance. A map keeps
+    // this expected O(n) in the instance count whatever the label values are;
+    // a table indexed by label would be sized by the largest label.
+    std::unordered_map<std::size_t, std::size_t> remap;
+    remap.reserve(assignments.size());
     for (auto &a : assignments) {
-      a = remap[a];
+      auto const [it, inserted] = remap.try_emplace(a, actual_num_clusters);
+      if (inserted) {
+        ++actual_num_clusters;
+      }
+      a = it->second;
     }
   }
 

@@ -4,8 +4,11 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <popc/dataset.hpp>
+
+using Catch::Matchers::ContainsSubstring;
 
 TEST_CASE("dataset: default-constructed is empty", "[dataset]") {
   popc::dataset ds;
@@ -73,6 +76,47 @@ TEST_CASE("dataset: parser error reports the actual offending line number", "[da
   } catch (std::runtime_error const &e) {
     std::string const msg{e.what()};
     CHECK(msg.find("line 5") != std::string::npos);
+  }
+}
+
+TEST_CASE("dataset: parser rejects a truncated final row", "[dataset][error]") {
+  // A final row cut off after a delimiter at EOF must not be counted as an
+  // instance: num_instances() would then exceed the stored rows and every
+  // later read of that row would run past the end of the storage.
+  SECTION("first row truncated") {
+    std::istringstream in{"a\tb\n1\t"};
+    CHECK_THROWS_AS(popc::dataset{in}, std::runtime_error);
+    in.clear();
+    in.str("a\tb\n1\t");
+    CHECK_THROWS_WITH(popc::dataset{in}, ContainsSubstring("truncated final row at line 2"));
+  }
+  SECTION("later row truncated") {
+    std::istringstream in{"a\tb\tc\n1\t0\t1\n0\t1\t"};
+    CHECK_THROWS_AS(popc::dataset{in}, std::runtime_error);
+    in.clear();
+    in.str("a\tb\tc\n1\t0\t1\n0\t1\t");
+    CHECK_THROWS_WITH(popc::dataset{in}, ContainsSubstring("truncated final row at line 3"));
+  }
+}
+
+TEST_CASE("dataset: header-only input has no instances", "[dataset]") {
+  // The constructor documents "a header followed by zero or more binary
+  // rows"; zero rows used to be rejected as an invalid character.
+  std::istringstream in{"a\tb\n"};
+  popc::dataset ds{in};
+  CHECK(ds.num_instances() == 0);
+  CHECK(ds.num_attributes() == 2);
+}
+
+TEST_CASE("dataset: a final row missing its newline reports end of input", "[dataset][error]") {
+  std::istringstream in{"a\tb\n1\t0\n0\t1"};
+  try {
+    popc::dataset ds{in};
+    FAIL("expected parser to throw on a final row without a newline");
+  } catch (std::runtime_error const &e) {
+    std::string const msg{e.what()};
+    CHECK(msg.find("unexpected end of input at line 3") != std::string::npos);
+    CHECK(msg.find('\xff') == std::string::npos);
   }
 }
 

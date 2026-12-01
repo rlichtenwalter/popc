@@ -124,6 +124,71 @@ add_test(NAME cli_inconsistent_columns
     COMMAND sh -c "printf 'a\\tb\\tc\\n1\\t0\\n0\\t1\\t1\\n' | ${POPC_CLI}")
 set_tests_properties(cli_inconsistent_columns PROPERTIES WILL_FAIL true)
 
+# A single instance must still be clustered: the k-modes seed is asked for
+# max(1, n / 2) clusters, never zero.
+add_test(NAME cli_single_instance
+    COMMAND sh -c "out=$(printf 'a\\tb\\n1\\t0\\n' | ${POPC_CLI} -v quiet) && test \"$out\" = 0")
+
+# A truncated final row is a parse error, not a phantom instance.
+add_test(NAME cli_truncated_final_row
+    COMMAND sh -c "printf 'a\\tb\\n1\\t0\\n1\\t' | ${POPC_CLI} -v quiet 2>&1; echo \"exit=$?\"")
+set_tests_properties(cli_truncated_final_row PROPERTIES
+    PASS_REGULAR_EXPRESSION "parse error: truncated final row at line 3.*exit=2")
+
+# Cluster labels must be non-negative decimal integers that fit in size_t.
+# Each case runs against the two-instance input below and must exit 2 with a
+# diagnostic naming the bad label, rather than crash (operator>> used to wrap
+# -1 to SIZE_MAX and size the compaction table at 0).
+set(POPC_TWO_ROWS "printf 'a\\tb\\n1\\t0\\n0\\t1\\n'")
+# The bad label is the last entry, where main's operator>> loop used to accept
+# a numeric prefix (1x, 1.0, 0x1) or a sign (+1, -0) silently.
+foreach(case IN ITEMS negative:-1 minus_zero:-0 plus_signed:+1 huge:18446744073709551616
+                      not_a_number:x trailing_garbage:1x decimal:1.0 hex:0x1)
+    string(REPLACE ":" ";" parts "${case}")
+    list(GET parts 0 name)
+    list(GET parts 1 label)
+    set(cfile "${CMAKE_CURRENT_BINARY_DIR}/clusters_${name}.list")
+    string(REPLACE "+" "[+]" label_regex "${label}")
+    add_test(NAME cli_clusters_label_${name}
+        COMMAND sh -c "printf '0\\n%s\\n' '${label}' > '${cfile}' && ${POPC_TWO_ROWS} | ${POPC_CLI} -c '${cfile}' 2>&1; echo \"exit=$?\"")
+    set_tests_properties(cli_clusters_label_${name} PROPERTIES
+        PASS_REGULAR_EXPRESSION "invalid cluster label '${label_regex}'.*exit=2")
+endforeach()
+
+# Sparse labels are supported: any non-negative labels are compacted in
+# order of first appearance, so each sparse file below must produce exactly
+# the output of its dense equivalent. Labels at or above the instance count
+# (including 1-based numbering) and very large labels are part of that.
+foreach(case IN ITEMS sparse:5,7:0,1 one_based:1,2:0,1 large_same:1000000,1000000:0,0
+                      max_size_t:18446744073709551615,0:0,1)
+    string(REPLACE ":" ";" parts "${case}")
+    list(GET parts 0 name)
+    list(GET parts 1 sparse)
+    list(GET parts 2 dense)
+    string(REPLACE "," "\\n" sparse_lines "${sparse}")
+    string(REPLACE "," "\\n" dense_lines "${dense}")
+    set(sfile "${CMAKE_CURRENT_BINARY_DIR}/clusters_${name}_sparse.list")
+    set(dfile "${CMAKE_CURRENT_BINARY_DIR}/clusters_${name}_dense.list")
+    add_test(NAME cli_clusters_label_${name}
+        COMMAND sh -c "printf '${sparse_lines}\\n' > '${sfile}' && printf '${dense_lines}\\n' > '${dfile}' && s=$(${POPC_TWO_ROWS} | ${POPC_CLI} -v quiet -c '${sfile}') && d=$(${POPC_TWO_ROWS} | ${POPC_CLI} -v quiet -c '${dfile}') && test -n \"$s\" && test \"$s\" = \"$d\"")
+endforeach()
+
+# Sparse labels on the 14-row regression input: shifting every label of
+# clusters.list by 1000 must not change the output.
+add_test(NAME regression_data_tsv_shifted_labels
+    COMMAND sh -c "awk '{ print $1 + 1000 }' '${TEST_DATA_DIR}/clusters.list' > '${CMAKE_CURRENT_BINARY_DIR}/clusters_shifted.list' && ${POPC_CLI} -v quiet -c '${CMAKE_CURRENT_BINARY_DIR}/clusters_shifted.list' '${TEST_DATA_DIR}/data.tsv' | diff - '${TEST_DATA_DIR}/expected_output.list'")
+
+# A header with zero data rows is a valid, empty dataset: exit 0, no output.
+add_test(NAME cli_header_only
+    COMMAND sh -c "out=$(printf 'a\\tb\\n' | ${POPC_CLI} -v quiet) && test -z \"$out\"")
+
+# A final row without its newline is reported as end of input, not as an
+# invalid 0xFF character.
+add_test(NAME cli_missing_final_newline
+    COMMAND sh -c "printf 'a\\tb\\n1\\t0' | ${POPC_CLI} -v quiet 2>&1; echo \"exit=$?\"")
+set_tests_properties(cli_missing_final_newline PROPERTIES
+    PASS_REGULAR_EXPRESSION "unexpected end of input at line 2.*exit=2")
+
 # Empty input (no header, no rows) must not crash; exit cleanly with no output.
 add_test(NAME cli_empty_input
     COMMAND sh -c "printf '' | ${POPC_CLI} -v quiet")

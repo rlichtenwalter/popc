@@ -48,7 +48,9 @@ public:
    * Subsequent lines contain one binary value (`0` or `1`) per column,
    * separated by `delimiter` and terminated by `'\n'`. The parser throws
    * `std::runtime_error` on any malformed line — invalid characters,
-   * unexpected delimiters, inconsistent column counts.
+   * unexpected delimiters, inconsistent column counts, or a final row
+   * that is truncated or missing its newline. A header with zero rows is
+   * an empty dataset.
    *
    * @param is        Input stream positioned at the start of the header.
    * @param delimiter Column separator. Defaults to TAB (`'\t'`).
@@ -160,6 +162,9 @@ inline dataset::dataset(std::istream &is, char delimiter) {
     }
     is.peek();
   }
+  // Set eofbit now if nothing follows the header, so that a header with
+  // zero data rows is accepted as an empty dataset.
+  is.peek();
 
   // Body: one binary value per column, delimiter-separated, newline-terminated.
   data_.reserve(256 * num_attributes());
@@ -186,7 +191,13 @@ inline dataset::dataset(std::istream &is, char delimiter) {
                                std::to_string(instance_num + 2) + " column " +
                                std::to_string(attribute_num + 1) + " (must be 0 or 1)"};
     }
-    c = static_cast<char>(is.get());
+    int const next = is.get();
+    if (next == std::char_traits<char>::eof()) {
+      throw std::runtime_error{"unexpected end of input at line " +
+                               std::to_string(instance_num + 2) +
+                               " (rows must end with a newline)"};
+    }
+    c = static_cast<char>(next);
     if (c == delimiter) {
       ++attribute_num;
     } else if (c == '\n') {
@@ -202,6 +213,12 @@ inline dataset::dataset(std::istream &is, char delimiter) {
                                std::to_string(instance_num + 2)};
     }
     is.peek();
+  }
+  // EOF inside a row (e.g. "...\n1\t" with nothing after the delimiter)
+  // leaves a partial row behind. num_instances_ already counts it, so
+  // accepting it would make every later read of that row run past data_.
+  if (attribute_num != 0 || data_.size() != num_instances_ * num_attributes()) {
+    throw std::runtime_error{"truncated final row at line " + std::to_string(instance_num + 2)};
   }
   data_.shrink_to_fit();
 }
