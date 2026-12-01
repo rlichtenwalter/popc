@@ -140,7 +140,10 @@ set_tests_properties(cli_truncated_final_row PROPERTIES
 # diagnostic naming the bad label, rather than crash (operator>> used to wrap
 # -1 to SIZE_MAX and size the compaction table at 0).
 set(POPC_TWO_ROWS "printf 'a\\tb\\n1\\t0\\n0\\t1\\n'")
-foreach(case IN ITEMS negative:-1 plus_signed:+1 huge:18446744073709551616 not_a_number:x)
+# The bad label is the last entry, where main's operator>> loop used to accept
+# a numeric prefix (1x, 1.0, 0x1) or a sign (+1, -0) silently.
+foreach(case IN ITEMS negative:-1 minus_zero:-0 plus_signed:+1 huge:18446744073709551616
+                      not_a_number:x trailing_garbage:1x decimal:1.0 hex:0x1)
     string(REPLACE ":" ";" parts "${case}")
     list(GET parts 0 name)
     list(GET parts 1 label)
