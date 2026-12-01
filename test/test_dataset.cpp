@@ -4,8 +4,11 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <popc/dataset.hpp>
+
+using Catch::Matchers::ContainsSubstring;
 
 TEST_CASE("dataset: default-constructed is empty", "[dataset]") {
   popc::dataset ds;
@@ -83,10 +86,16 @@ TEST_CASE("dataset: parser rejects a truncated final row", "[dataset][error]") {
   SECTION("first row truncated") {
     std::istringstream in{"a\tb\n1\t"};
     CHECK_THROWS_AS(popc::dataset{in}, std::runtime_error);
+    in.clear();
+    in.str("a\tb\n1\t");
+    CHECK_THROWS_WITH(popc::dataset{in}, ContainsSubstring("truncated final row at line 2"));
   }
   SECTION("later row truncated") {
     std::istringstream in{"a\tb\tc\n1\t0\t1\n0\t1\t"};
     CHECK_THROWS_AS(popc::dataset{in}, std::runtime_error);
+    in.clear();
+    in.str("a\tb\tc\n1\t0\t1\n0\t1\t");
+    CHECK_THROWS_WITH(popc::dataset{in}, ContainsSubstring("truncated final row at line 3"));
   }
 }
 

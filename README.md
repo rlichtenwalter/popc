@@ -24,10 +24,10 @@ each probability to a power `P` (default 10) before summing:
 J = Σ_i Σ_k p^P(cl(f_i) = k) ≤ F
 ```
 
-The algorithm seeds an initial partition with `N = samples / 2` clusters, then
-iteratively reshuffles each sample into the destination cluster that maximally
-increases `J`. Empty clusters are dropped during iteration so `N` contracts
-naturally to the data's intrinsic cluster count.
+The algorithm seeds an initial partition with `N = max(1, samples / 2)`
+clusters, then iteratively reshuffles each sample into the destination cluster
+that maximally increases `J`. Empty clusters are dropped during iteration so `N`
+contracts naturally to the data's intrinsic cluster count.
 
 ## Enhancements over the reference
 
@@ -93,7 +93,9 @@ preceded by a single-line header naming the columns. Output is one integer
 cluster assignment per line.
 
   -t, --delimiter=CHAR      field separator (default: TAB)
-  -c, --clusters=CFILE      pre-computed cluster assignments (one per line)
+  -c, --clusters=CFILE      pre-computed cluster assignments: one non-negative
+                            integer per instance, one per line; labels need
+                            not be dense
   -m, --multiplier=MULT     multiplying constant C_m (default: 1000.0)
   -p, --power=POW           power constant P (default: 10.0)
   -v, --verbosity=VALUE     0/quiet, 1/warning, 2/info, 3/debug (default: 1)
@@ -118,13 +120,15 @@ cat data.tsv | popc                       # stdin
 #include <popc/popc.hpp>
 #include <popc/detail/bitpacked_kmeans.hpp>
 
+#include <algorithm>
+#include <cstddef>
 #include <fstream>
 #include <list>
 
 std::ifstream in{"data.tsv"};
 popc::dataset data{in};
 
-auto seed = popc::detail::bitpacked_kmodes_seed(data, data.num_instances() / 2);
+auto seed = popc::detail::bitpacked_kmodes_seed(data, std::max<std::size_t>(1, data.num_instances() / 2));
 
 std::list<popc::cluster> clusters;
 // ... build clusters from seed assignments ...

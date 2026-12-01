@@ -80,7 +80,8 @@ void usage(char const *program) {
       << "\n"
       << "  -t, --delimiter=CHAR      use CHAR for field separator (default: TAB)\n"
       << "  -c, --clusters=CFILE      read pre-computed cluster assignments from CFILE\n"
-      << "                            (one cluster identifier per line, ordered by instance)\n"
+      << "                            (one non-negative integer per instance, one per line,\n"
+      << "                            ordered by instance; labels need not be dense)\n"
       << "  -m, --multiplier=MULT     multiplying constant C_m (default: 1000.0)\n"
       << "  -p, --power=POW           power constant P (default: 10.0)\n"
       << "  -v, --verbosity=VALUE     one of {0,1,2,3,quiet,warning,info,debug} (default: 1)\n"
@@ -381,7 +382,7 @@ int run(int argc, char *argv[]) {
   std::size_t actual_num_clusters = 0;
   {
     // Dense ids are handed out in order of first appearance. A map keeps
-    // this O(n log n) in the instance count whatever the label values are;
+    // this expected O(n) in the instance count whatever the label values are;
     // a table indexed by label would be sized by the largest label.
     std::unordered_map<std::size_t, std::size_t> remap;
     remap.reserve(assignments.size());

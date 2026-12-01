@@ -131,8 +131,9 @@ add_test(NAME cli_single_instance
 
 # A truncated final row is a parse error, not a phantom instance.
 add_test(NAME cli_truncated_final_row
-    COMMAND sh -c "printf 'a\\tb\\n1\\t0\\n1\\t' | ${POPC_CLI} -v quiet")
-set_tests_properties(cli_truncated_final_row PROPERTIES WILL_FAIL true)
+    COMMAND sh -c "printf 'a\\tb\\n1\\t0\\n1\\t' | ${POPC_CLI} -v quiet 2>&1; echo \"exit=$?\"")
+set_tests_properties(cli_truncated_final_row PROPERTIES
+    PASS_REGULAR_EXPRESSION "parse error: truncated final row at line 3.*exit=2")
 
 # Cluster labels must be non-negative decimal integers that fit in size_t.
 # Each case runs against the two-instance input below and must exit 2 with a
