@@ -48,7 +48,8 @@ public:
    * Subsequent lines contain one binary value (`0` or `1`) per column,
    * separated by `delimiter` and terminated by `'\n'`. The parser throws
    * `std::runtime_error` on any malformed line — invalid characters,
-   * unexpected delimiters, inconsistent column counts.
+   * unexpected delimiters, inconsistent column counts, or a final row
+   * truncated by end of input.
    *
    * @param is        Input stream positioned at the start of the header.
    * @param delimiter Column separator. Defaults to TAB (`'\t'`).
@@ -202,6 +203,12 @@ inline dataset::dataset(std::istream &is, char delimiter) {
                                std::to_string(instance_num + 2)};
     }
     is.peek();
+  }
+  // EOF inside a row (e.g. "...\n1\t" with nothing after the delimiter)
+  // leaves a partial row behind. num_instances_ already counts it, so
+  // accepting it would make every later read of that row run past data_.
+  if (attribute_num != 0 || data_.size() != num_instances_ * num_attributes()) {
+    throw std::runtime_error{"truncated final row at line " + std::to_string(instance_num + 2)};
   }
   data_.shrink_to_fit();
 }

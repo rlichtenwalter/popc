@@ -124,6 +124,36 @@ add_test(NAME cli_inconsistent_columns
     COMMAND sh -c "printf 'a\\tb\\tc\\n1\\t0\\n0\\t1\\t1\\n' | ${POPC_CLI}")
 set_tests_properties(cli_inconsistent_columns PROPERTIES WILL_FAIL true)
 
+# A single instance must still be clustered: the k-modes seed is asked for
+# max(1, n / 2) clusters, never zero.
+add_test(NAME cli_single_instance
+    COMMAND sh -c "out=$(printf 'a\\tb\\n1\\t0\\n' | ${POPC_CLI} -v quiet) && test \"$out\" = 0")
+
+# A truncated final row is a parse error, not a phantom instance.
+add_test(NAME cli_truncated_final_row
+    COMMAND sh -c "printf 'a\\tb\\n1\\t0\\n1\\t' | ${POPC_CLI} -v quiet")
+set_tests_properties(cli_truncated_final_row PROPERTIES WILL_FAIL true)
+
+# Cluster labels must be non-negative integers below the instance count.
+# Each case runs against the two-instance input below and must exit with a
+# diagnostic naming the bad label and exit 2, rather than crash or wrap -1
+# to SIZE_MAX.
+set(POPC_TWO_ROWS "printf 'a\\tb\\n1\\t0\\n0\\t1\\n'")
+foreach(case IN ITEMS negative:-1 too_large:2 huge:18446744073709551616 not_a_number:x)
+    string(REPLACE ":" ";" parts "${case}")
+    list(GET parts 0 name)
+    list(GET parts 1 label)
+    set(cfile "${CMAKE_CURRENT_BINARY_DIR}/clusters_${name}.list")
+    add_test(NAME cli_clusters_label_${name}
+        COMMAND sh -c "printf '0\\n%s\\n' '${label}' > '${cfile}' && ${POPC_TWO_ROWS} | ${POPC_CLI} -c '${cfile}' 2>&1; echo \"exit=$?\"")
+    set_tests_properties(cli_clusters_label_${name} PROPERTIES
+        PASS_REGULAR_EXPRESSION "invalid cluster label '${label}'.*exit=2")
+endforeach()
+
+# The largest valid label (instance count - 1) is accepted.
+add_test(NAME cli_clusters_label_max_valid
+    COMMAND sh -c "printf '1\\n1\\n' > '${CMAKE_CURRENT_BINARY_DIR}/clusters_max_valid.list' && out=$(${POPC_TWO_ROWS} | ${POPC_CLI} -v quiet -c '${CMAKE_CURRENT_BINARY_DIR}/clusters_max_valid.list') && test \"$out\" = \"$(printf '0\\n0')\"")
+
 # Empty input (no header, no rows) must not crash; exit cleanly with no output.
 add_test(NAME cli_empty_input
     COMMAND sh -c "printf '' | ${POPC_CLI} -v quiet")

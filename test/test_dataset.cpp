@@ -76,6 +76,20 @@ TEST_CASE("dataset: parser error reports the actual offending line number", "[da
   }
 }
 
+TEST_CASE("dataset: parser rejects a truncated final row", "[dataset][error]") {
+  // A final row cut off after a delimiter at EOF must not be counted as an
+  // instance: num_instances() would then exceed the stored rows and every
+  // later read of that row would run past the end of the storage.
+  SECTION("first row truncated") {
+    std::istringstream in{"a\tb\n1\t"};
+    CHECK_THROWS_AS(popc::dataset{in}, std::runtime_error);
+  }
+  SECTION("later row truncated") {
+    std::istringstream in{"a\tb\tc\n1\t0\t1\n0\t1\t"};
+    CHECK_THROWS_AS(popc::dataset{in}, std::runtime_error);
+  }
+}
+
 TEST_CASE("dataset: data-vector constructor", "[dataset]") {
   // 2 instances x 3 attributes, row-major
   std::vector<bool> data{true, false, true, false, true, false};
