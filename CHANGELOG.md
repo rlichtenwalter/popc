@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 No changes yet.
 
+## [1.2.3] - 2026-11-30
+
+### Changed
+
+- Bump pre-commit hooks: prettier 3.9.10 → 3.10.1, markdownlint-cli2 0.24.0 → 0.24.2
+
+### Fixed
+
+- Accept a header with zero data rows as an empty dataset instead of rejecting it
+- Cluster a single-instance input instead of exiting with no output
+- Reject cluster-file labels that are signed, non-numeric or overflow instead of crashing or being misreported; sparse labels still work
+- Reject input whose final row is truncated by end of file instead of reading past the dataset
+- Report a final row missing its newline as unexpected end of input instead of an invalid 0xFF character
+
 ## [1.2.2] - 2026-11-20
 
 ### Changed
@@ -125,7 +139,8 @@ No changes yet.
 - Header-only library (`popc.hpp`, `cluster.hpp`, `dataset.hpp`)
 - Command-line interface supporting file and stdin input, pre-computed k-means cluster seeding, configurable multiplier and power parameters, and verbosity control
 
-[Unreleased]: https://github.com/rlichtenwalter/popc/compare/v1.2.2...main
+[Unreleased]: https://github.com/rlichtenwalter/popc/compare/v1.2.3...main
+[1.2.3]: https://github.com/rlichtenwalter/popc/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/rlichtenwalter/popc/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/rlichtenwalter/popc/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/rlichtenwalter/popc/compare/v1.1.0...v1.2.0
